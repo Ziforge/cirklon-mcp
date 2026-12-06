@@ -73,3 +73,9 @@ def test_compare_reports_a_wrong_velocity():
 def test_score_reads_the_cirklons_own_file():
     text = cks.score(cks.load(FIXTURE))
     assert "Scene 'workscene'" in text and "track_1" in text
+
+
+def test_instrument_names_over_nine_characters_are_refused():
+    s = small_song()
+    s["song_data"]["RTTEST"]["instrument_assignments"]["track_1"]["output"] = "RG Spectra A"
+    assert any("'RG Spectr'" in p for p in cks.validate(s))

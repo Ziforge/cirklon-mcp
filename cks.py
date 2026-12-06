@@ -164,6 +164,9 @@ BAR_KEYS = {"direction", "tbase", "last_step", "xpos", "reps", "gbar", "note", "
 STEP_ARRAYS = BAR_KEYS - {"direction", "tbase", "last_step", "xpos", "reps", "gbar"}
 SCENE_KEYS = {"gbar", "length", "advance", "FTS_root", "FTS_scale", "xpos", "xpos_fts", "pattern_assignments"}
 NOTE_RE = re.compile(r"[A-G][ #]-?\d")
+# The Cirklon keeps the first 9 characters of an instrument name (06-12-2026:
+# "RG Spectra A" and "RG Spectra B" both loaded as "RG Spectr").
+MAX_INSTRUMENT_NAME = 9
 CC_AUX_RE = re.compile(r"cc #(\d{1,3})")
 CK_KEYS = {"type", "creator_track", "saved", "last_step", "bar_length", "sig_tbase", "view_tbase", "event_list"}
 
@@ -224,6 +227,9 @@ def validate(song_obj):
             problems.append(f"instrument_assignments: bad track key {t!r}")
         if not isinstance(v, dict) or not v.get("output"):
             problems.append(f"instrument_assignments.{t}: needs an 'output' instrument name")
+        elif len(v["output"]) > MAX_INSTRUMENT_NAME:
+            problems.append(f"instrument_assignments.{t}: {v['output']!r} is over {MAX_INSTRUMENT_NAME} characters; "
+                            f"the Cirklon stores only {v['output'][:MAX_INSTRUMENT_NAME]!r}")
 
     for pname, p in song["patterns"].items():
         where = f"pattern {pname!r}"

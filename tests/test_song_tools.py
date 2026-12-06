@@ -19,7 +19,7 @@ def run(coro):
 
 def test_build_a_song_with_the_tools(tmp_path):
     ctx = ctx_for(tmp_path)
-    run(server.song_create(ctx, "DRONE", {"1": "RG DPO", "2": "RG Spectra A"}))
+    run(server.song_create(ctx, "DRONE", {"1": "DPO", "2": "Spectra A"}))
     run(server.song_add_pattern(ctx, "DRONE", "mel", [{"notes": ["E 4", "G 4", None, "B 4"], "velo": 90}]))
     run(server.song_add_pattern(ctx, "DRONE", "pad", [{"notes": ["E 3"], "last_step": 13}], creator_track=2))
     run(server.song_add_scene(ctx, "DRONE", "workscene", {"1": "mel", "2": "pad"}, length=8, mutes=[2]))

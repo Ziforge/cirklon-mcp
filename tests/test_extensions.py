@@ -81,7 +81,7 @@ def test_euclid_hits_and_permute_keep_the_notes():
 
 def test_generated_pattern_tool_writes_a_valid_song(tmp_path):
     ctx = ctx_for(tmp_path)
-    run(server.song_create(ctx, "GEN", {"1": "RG DPO"}))
+    run(server.song_create(ctx, "GEN", {"1": "DPO"}))
     out = run(server.song_add_generated_pattern(ctx, "GEN", "e", "euclid",
                                                 {"notes": ["E 4", "G 4", "B 4"], "hits": 5, "steps": 13}))
     assert "13 steps" in out
