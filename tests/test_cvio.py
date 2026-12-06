@@ -41,9 +41,18 @@ def test_base_file_is_not_modified():
 CLOCKS = Path(__file__).parent / "fixtures" / "CVIO_riga_clocks.CKC"   # Riga layout + clocks set on the unit
 
 
-def test_generated_riga_config_matches_what_the_unit_saved():
-    cfg = cvio.build(cvio.load(FIXTURE), cvio.RIGA_CVS, cvio.RIGA_GATES)
-    assert cfg == cvio.load(CLOCKS)
+def test_generated_gates_match_what_the_unit_saved():
+    # The unit-saved file has the first Riga layout; gates are unchanged since, so they must match exactly.
+    cfg = cvio.build(cvio.load(FIXTURE), cvio.RIGA_CVS, cvio.RIGA_GATES)["cvio_config"]
+    saved = cvio.load(CLOCKS)["cvio_config"]
+    for g in range(1, 9):
+        assert cfg[f"gate_{g}"] == saved[f"gate_{g}"]
+
+
+def test_morphagene_pitch_and_slide():
+    cfg = cvio.build(cvio.load(FIXTURE), cvio.RIGA_CVS, cvio.RIGA_GATES)["cvio_config"]
+    assert (cfg["cv_12"]["channel"], cfg["cv_12"]["note_amount"], cfg["cv_12"]["ctrl_amount"]) == (6, 100, 0)
+    assert (cfg["cv_6"]["channel"], cfg["cv_6"]["ctrl"], cfg["cv_6"]["ctrl_amount"]) == (6, 21, 100)
 
 
 def test_run_is_refused_until_seen():

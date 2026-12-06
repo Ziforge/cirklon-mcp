@@ -114,13 +114,13 @@ RIGA_CVS = {
     3: dict(channel=3),                                  # Spectraphon A pitch
     4: dict(channel=4),                                  # Spectraphon B pitch
     5: dict(channel=1, note=0, ctrl=100, ctrl_num=16),   # DPO Fold
-    6: dict(channel=1, note=0, ctrl=100, ctrl_num=19),   # DPO FM Bus Index
+    6: dict(channel=6, note=0, ctrl=100, ctrl_num=21),   # Morphagene Slide (was DPO FM Bus Index)
     7: dict(channel=3, note=0, ctrl=100, ctrl_num=16),   # Spectraphon A Slide
     8: dict(channel=4, note=0, ctrl=100, ctrl_num=16),   # Spectraphon B Slide
     9: dict(channel=7),                                  # Wiard Classic VCO 1
     10: dict(channel=7),                                 # Wiard Classic VCO 2 (8 for its own line)
     11: dict(channel=6, note=0, ctrl=100, ctrl_num=16),  # Morphagene Organize
-    12: dict(channel=6, note=0, ctrl=100, ctrl_num=17),  # Morphagene Vari-Speed
+    12: dict(channel=6),                                 # Morphagene Vari-Speed as 1V/oct pitch (options.txt vsop 2)
     13: dict(channel=3, note=0, ctrl=100, ctrl_num=17),  # Spectraphon A Focus
     14: dict(channel=3, note=0, ctrl=100, ctrl_num=18),  # Spectraphon A Partials
     15: dict(channel=4, note=0, ctrl=100, ctrl_num=17),  # Spectraphon B Focus
