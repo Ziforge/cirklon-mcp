@@ -24,7 +24,7 @@ def note_name(note):
         return f"{name}{m.group(3)}"
     if not 0 <= note <= 127:
         raise ValueError(f"note out of range: {note}")
-    # Cirklon names MIDI 60 as "C 5"
+    # Cirklon names MIDI 60 as "C 5" (measured with song_verify, 06-12-2026)
     return f"{NOTE_NAMES[note % 12]}{note // 12}"
 
 
@@ -191,9 +191,8 @@ def aux_warnings(song_obj):
     return out
 
 
-# CK patterns store raw MIDI note numbers. note_number() counts C 0 = 0, and
-# Cirklon's naming against MIDI is what song_verify measures, so CK notes are
-# compared on the same scale with this shift (MIDI 60 <-> "C 5" assumed).
+# CK patterns store raw MIDI note numbers. note_number() counts C 0 = 0, which
+# matches MIDI: the 06-12-2026 round trip on a Cirklon 2 measured "C 5" = MIDI 60.
 CK_TO_CIRKLON = 0
 
 

@@ -10,7 +10,8 @@ FIXTURE = Path(__file__).parent / "fixtures" / "RIG.CKS"
 
 def small_song():
     p = cks.pattern([cks.bar(["C 5", "E 5", "G 5", "C 6"], velo=[40, 70, 100, 127] + [64] * 12)])
-    return cks.song("RTTEST", {1: "USB1"}, {"rt": p}, {"workscene": cks.scene({1: "rt"}, length=1)})
+    sc = cks.scene({1: "rt"}, length=1)
+    return cks.song("RTTEST", {1: "USB1"}, {"rt": p}, {"workscene": sc, "scene 1": dict(sc)})
 
 
 def test_song_saved_by_the_cirklon_validates():

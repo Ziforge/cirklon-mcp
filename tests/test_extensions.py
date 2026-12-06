@@ -21,7 +21,7 @@ def run(coro):
 
 def base_song():
     p = cks.pattern([cks.bar(["C 5", "E 5", "G 5", "C 6"])])
-    return cks.song("T", {1: "USB1"}, {"p": p}, {"workscene": cks.scene({1: "p"})})
+    return cks.song("T", {1: "USB1"}, {"p": p}, {"workscene": cks.scene({1: "p"}), "scene 1": cks.scene({1: "p"})})
 
 
 def test_aux_values_set_their_flags():
@@ -32,7 +32,7 @@ def test_aux_values_set_their_flags():
 
 def test_unknown_aux_event_is_flagged_not_blocked():
     p = cks.pattern([cks.bar(["C 5"])], aux=["cc #74", "Rnd mask gate", "Made up event", "cc #1"])
-    s = cks.song("T", {1: "USB1"}, {"p": p}, {"workscene": cks.scene({1: "p"})})
+    s = cks.song("T", {1: "USB1"}, {"p": p}, {"workscene": cks.scene({1: "p"}), "scene 1": cks.scene({1: "p"})})
     assert cks.validate(s) == []
     warn = cks.aux_warnings(s)
     assert len(warn) == 1 and "Made up event" in warn[0]
@@ -86,6 +86,7 @@ def test_generated_pattern_tool_writes_a_valid_song(tmp_path):
                                                 {"notes": ["E 4", "G 4", "B 4"], "hits": 5, "steps": 13}))
     assert "13 steps" in out
     run(server.song_add_scene(ctx, "GEN", "workscene", {"1": "e"}))
+    run(server.song_add_scene(ctx, "GEN", "scene 1", {"1": "e"}))
     song = cks.load(tmp_path / "GEN.CKS")
     assert cks.validate(song) == []
     assert len(cks.expected_notes(song, "workscene", 1)) == 5
