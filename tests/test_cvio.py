@@ -13,7 +13,10 @@ def test_riga_layout_uses_only_the_units_keys():
     b, c = base["cvio_config"], cfg["cvio_config"]
     assert set(b) == set(c)
     for key in b:
-        assert set(b[key]) == set(c[key]), key
+        if key.startswith("cv_") or c[key]["mode"] == "gate":
+            assert set(b[key]) == set(c[key]), key
+        else:   # clock gates carry ppqn in place of cv_num, as the unit writes them
+            assert set(c[key]) == {"mode", "ppqn", "type"}, key
 
 
 def test_cc_output_and_following_gate():
@@ -33,3 +36,16 @@ def test_base_file_is_not_modified():
     before = repr(base)
     cvio.build(base, cvio.RIGA_CVS, cvio.RIGA_GATES)
     assert repr(base) == before
+
+
+CLOCKS = Path(__file__).parent / "fixtures" / "CVIO_riga_clocks.CKC"   # Riga layout + clocks set on the unit
+
+
+def test_generated_riga_config_matches_what_the_unit_saved():
+    cfg = cvio.build(cvio.load(FIXTURE), cvio.RIGA_CVS, cvio.RIGA_GATES)
+    assert cfg == cvio.load(CLOCKS)
+
+
+def test_run_is_refused_until_seen():
+    with pytest.raises(ValueError):
+        cvio.build(cvio.load(FIXTURE), {}, {6: {"clock": "run"}})

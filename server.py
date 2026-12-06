@@ -1304,9 +1304,9 @@ async def cvio_build(
         cvs: CV output -> settings: channel, note, velo, ctrl (amounts in %), ctrl_num,
             law (V/oct, Hz/V, gate, env), base_note, top_note, slide, slide_rate.
             Example: {"5": {"channel": 1, "note": 0, "ctrl": 100, "ctrl_num": 16}}.
-        gates: Gate -> CV output it follows, e.g. {"1": 1, "4": 9}. Clock, run, reset and
-            channel gates are not written yet (their spelling is not in a saved file); set
-            them on the unit.
+        gates: Gate -> CV output it follows (e.g. {"1": 1}), or a clock: {"6": {"clock": 4}},
+            {"8": {"clock": "rst"}}. "run" and channel gates are not written yet (not seen
+            in a saved file); set those on the unit.
         riga: Use the Riga layout (DPO, Spectraphon, Morphagene, Wiard) instead of cvs/gates.
     """
     cfg = cvio.build(cvio.load(Path(base).expanduser()),

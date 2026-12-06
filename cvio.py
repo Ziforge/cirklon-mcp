@@ -1,8 +1,9 @@
 """Build CVIO config files (.CKC) from one the Cirklon saved.
 
-Only fields and spellings present in a unit-saved file are written. Gate
-clock modes (ppqn, run, rst) and channel-following gates ("chan") are not in
-the factory file, so they are refused until a saved file shows their spelling.
+Only fields and spellings present in a unit-saved file are written. Clock
+gates ({"mode": "clock", "ppqn": 1-48 or "rst"}) were confirmed from a file
+saved on 06-12-2026; "run" and channel-following gates ("chan") have not been
+seen yet, so they are refused until a saved file shows their spelling.
 """
 
 import copy
@@ -49,13 +50,32 @@ def set_gate_follow(cfg, gate, cv_num, gate_type="norm"):
     return cfg
 
 
+def set_gate_clock(cfg, gate, ppqn, gate_type="norm"):
+    """Clock gate: ppqn 1-48 pulses per quarter note, or "rst" for a reset pulse on start."""
+    if not 1 <= gate <= 8:
+        raise ValueError("gate must be 1-8")
+    if not (ppqn == "rst" or (isinstance(ppqn, int) and 1 <= ppqn <= 48)):
+        raise ValueError('ppqn must be 1-48 or "rst" ("run" not yet seen in a saved file)')
+    if gate_type not in GATE_TYPES:
+        raise ValueError(f"type must be one of {sorted(GATE_TYPES)}")
+    cfg["cvio_config"][f"gate_{gate}"] = {"mode": "clock", "ppqn": ppqn, "type": gate_type}
+    return cfg
+
+
 def build(base, cvs, gates):
-    """cvs: {output: kwargs for set_cv}; gates: {gate: cv_num}. Unlisted outputs keep the base values."""
+    """cvs: {output: kwargs for set_cv}; gates: {gate: cv_num, or {"clock": ppqn}}.
+
+    Unlisted outputs keep the base values.
+    """
     cfg = copy.deepcopy(base)
     for output, kwargs in cvs.items():
         set_cv(cfg, int(output), **kwargs)
-    for gate, cv_num in gates.items():
-        set_gate_follow(cfg, int(gate), int(cv_num))
+    for gate, spec in gates.items():
+        if isinstance(spec, dict):
+            ppqn = spec["clock"]
+            set_gate_clock(cfg, int(gate), ppqn if ppqn == "rst" else int(ppqn))
+        else:
+            set_gate_follow(cfg, int(gate), int(spec))
     return cfg
 
 
@@ -77,7 +97,12 @@ def describe(cfg):
         lines.append(f"CV {n:>2}: ch {cv['channel']:>2}  {what:<10} {cv['law']}")
     for n in range(1, 9):
         g = cfg["cvio_config"][f"gate_{n}"]
-        desc = f"follows CV {g['cv_num']}" if g.get("mode") == "gate" and "cv_num" in g else json.dumps(g)
+        if g.get("mode") == "gate" and "cv_num" in g:
+            desc = f"follows CV {g['cv_num']}"
+        elif g.get("mode") == "clock":
+            desc = "reset on start" if g["ppqn"] == "rst" else f"clock {g['ppqn']} ppqn"
+        else:
+            desc = json.dumps(g)
         lines.append(f"Gate {n}: {desc}")
     return "\n".join(lines)
 
@@ -102,4 +127,9 @@ RIGA_CVS = {
     16: dict(channel=7, note=0, ctrl=100, ctrl_num=16),  # Wiard Borg
 }
 # gate -> CV output whose channel it follows
-RIGA_GATES = {1: 1, 2: 3, 3: 4, 4: 9, 5: 11}   # DPO strike, Spectra clocks A/B, Wiard Envelator, Morphagene play
+RIGA_GATES = {
+    1: 1, 2: 3, 3: 4, 4: 9, 5: 11,   # DPO strike, Spectra clocks A/B, Wiard Envelator, Morphagene play
+    6: {"clock": 4},                  # Morphagene CLK + Woggle Bug CLOCK
+    7: {"clock": 1},                  # Tempi (Follow) - master clock
+    8: {"clock": "rst"},              # reset René / Tempi on start
+}
