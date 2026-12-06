@@ -14,8 +14,9 @@ The Cirklon is a class-compliant USB MIDI device with 6 ports — no drivers nee
 - **SysEx** — Send/receive raw SysEx, full memory dump backup
 - **Monitor** — Log and filter incoming MIDI from the Cirklon
 - **Safety** — All Notes Off, full MIDI panic (reset all channels + stop)
+- **Song files** — Build, read and validate Cirklon `.CKS` songs (patterns, scenes, mutes, Force-To-Scale), then check what the Cirklon actually plays against the file
 
-31 tools across 10 categories.
+37 tools across 11 categories.
 
 ## Requirements
 
@@ -97,12 +98,39 @@ Once registered, use natural language in Claude Code:
 | | `send_nrpn` | Non-Registered Parameter Number |
 | | `send_rpn` | Registered Parameter Number |
 | | `send_raw` | Raw MIDI bytes (power users) |
+| Song files | `song_create` | New song: name + track instruments |
+| | `song_add_pattern` | P3 pattern from bars of notes |
+| | `song_add_scene` | Scene: track patterns, length, mutes, FTS |
+| | `song_read` | Readable score of any `.CKS`, including ones the Cirklon saved |
+| | `song_validate` | Check a song against the structure the Cirklon writes |
+| | `song_verify` | Listen to the Cirklon and compare note for note with the file |
 
 ## Cirklon Configuration
 
 Set the remote control channel in Cirklon: `GLOBAL > MIDI > REMOTE CH` (default: 16).
 
-For SysEx dumps: `GLOBAL > SYSEX > SEND` on the Cirklon, then use `sysex_dump_receive` tool.
+For SysEx dumps: on the SONG, SCENE or TRACK page press MENU, then encoder 10 (Card/Sysex).
+Press encoder 11 to pick USB, start `sysex_dump_receive`, then press encoder 10 ("sysex send").
+The manual recommends the faster card backup instead: Card/Sysex > SAVE > Save Raw SYX Dump.
+Don't name a backup `CK2OS.SYX`; that name is reserved for firmware updates.
+
+## Song files
+
+The Cirklon has no MIDI commands for editing patterns, but it saves and loads songs
+as JSON (`.CKS`) on the SD card. The song tools write that format; the key sets
+are checked against a file saved by a Cirklon 2 (`tests/fixtures/RIG.CKS`).
+Sequentix has not published a schema, so treat a new kind of field as unproven
+until a song using it has loaded and passed `song_verify`.
+
+1. Build: `song_create`, `song_add_pattern`, `song_add_scene` (files go to `CIRKLON_SONG_DIR`).
+2. Check: `song_validate`, `song_read`.
+3. Copy `NAME.CKS` to the card, load it on the Cirklon (Card/Sysex > LOAD).
+4. Verify: `song_verify` with the track's port and channel, then press PLAY.
+   It also reports the octave offset between file note names and MIDI notes.
+
+`song_verify` models forward bars, reps, last step, gate and skip. Ties, delays,
+aux events, accumulators, Force-To-Scale and transpose are not modelled, so tracks
+that use them will not match note for note.
 
 ## License
 

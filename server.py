@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+import json
+import re
 import threading
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import AsyncIterator
 
+import rtmidi
 from mcp.server.mcpserver import Context, MCPServer
+
+import cks
 
 from config import CirklonConfig
 from midi_engine import MidiEngine
@@ -911,6 +916,221 @@ async def send_raw(ctx: Context, data: list[int]) -> str:
     await loop.run_in_executor(None, lambda: engine.send_raw(data))
     hex_str = " ".join(f"{b:02X}" for b in data)
     return f"Sent raw MIDI ({len(data)} bytes): {hex_str}"
+
+
+# ===================================================================
+# 10. SONG FILE TOOLS (6)
+# ===================================================================
+# The Cirklon cannot edit patterns over MIDI, but it saves and loads songs
+# as JSON (.CKS) on the SD card. These tools build, read and check those
+# files; song_verify then listens to what the Cirklon actually plays.
+
+
+def _song_path(ctx: Context, song: str) -> Path:
+    """A path, or a song name inside the configured song folder."""
+    p = Path(song).expanduser()
+    if p.suffix.upper() == ".CKS" or p.is_absolute():
+        return p
+    return Path(_config(ctx).song_dir).expanduser() / f"{song.upper()}.CKS"
+
+
+def _load_draft(path: Path) -> dict:
+    if not path.exists():
+        raise ValueError(f"No song at {path}. Use song_create first.")
+    return cks.load(path)
+
+
+def _save_draft(path: Path, song_obj: dict) -> None:
+    """Drafts are saved even while incomplete; song_validate says when one is ready."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(song_obj, indent="\t") + "\n")
+
+
+def _song_body(song_obj: dict) -> dict:
+    return next(iter(song_obj["song_data"].values()))
+
+
+@mcp.tool()
+async def song_create(ctx: Context, name: str, instruments: dict[str, str]) -> str:
+    """Start a new Cirklon song file.
+
+    Args:
+        name: 1-8 characters, A-Z 0-9 _ (it becomes NAME.CKS on the card).
+        instruments: Track number -> instrument name as defined on the Cirklon,
+            e.g. {"1": "RG DPO", "2": "RG Spectra A"}.
+    """
+    if not re.fullmatch(r"[A-Z0-9_]{1,8}", name):
+        raise ValueError("Song name must be 1-8 characters, A-Z 0-9 _")
+    path = _song_path(ctx, name)
+    if path.exists():
+        raise ValueError(f"{path} already exists")
+    song_obj = {"song_data": {name: {
+        "instrument_assignments": {f"track_{int(t)}": {"output": i} for t, i in instruments.items()},
+        "patterns": {},
+        "scenes": {},
+    }}}
+    _save_draft(path, song_obj)
+    return f"Created {path} with {len(instruments)} tracks"
+
+
+@mcp.tool()
+async def song_add_pattern(
+    ctx: Context,
+    song: str,
+    pattern: str,
+    bars: list[dict],
+    creator_track: int = 1,
+    replace: bool = False,
+) -> str:
+    """Add a P3 pattern to a song.
+
+    Args:
+        song: Song name or path.
+        pattern: Pattern name.
+        bars: One dict per bar. "notes": up to 16 entries, a note name ("C 5",
+            "F#3") or MIDI number, or null for a rest. Optional: "velo" (int or
+            16 ints), "length" (int or 16 ints, 24 = one step), "last_step",
+            "direction" ("forward"), "tbase" (16, 8, ...).
+        creator_track: Track the pattern belongs to.
+        replace: Overwrite a pattern of the same name.
+    """
+    path = _song_path(ctx, song)
+    song_obj = _load_draft(path)
+    body = _song_body(song_obj)
+    if pattern in body["patterns"] and not replace:
+        raise ValueError(f"Pattern {pattern!r} exists; pass replace=true to overwrite")
+    built = [
+        cks.bar(
+            b["notes"],
+            velo=b.get("velo", 100),
+            length=b.get("length", 24),
+            last_step=b.get("last_step"),
+            direction=b.get("direction", "forward"),
+            tbase=b.get("tbase", 16),
+        )
+        for b in bars
+    ]
+    body["patterns"][pattern] = cks.pattern(built, creator_track=creator_track)
+    _save_draft(path, song_obj)
+    return f"Pattern {pattern!r}: {len(built)} bar(s) on track {creator_track}"
+
+
+@mcp.tool()
+async def song_add_scene(
+    ctx: Context,
+    song: str,
+    scene: str,
+    tracks: dict[str, str],
+    length: int = 4,
+    mutes: list[int] | None = None,
+    fts_root: str = "C",
+    fts_scale: str = "all notes",
+    advance: str = "auto",
+) -> str:
+    """Add a scene. Scenes play in the order they are added; the first should be "workscene".
+
+    Args:
+        song: Song name or path.
+        scene: Scene name.
+        tracks: Track number -> pattern name, e.g. {"1": "melody", "2": "drone"}.
+        length: Scene length in bars.
+        mutes: Track numbers muted when the scene starts.
+        fts_root: Force-To-Scale root note.
+        fts_scale: Force-To-Scale scale name, as the Cirklon shows it.
+        advance: "auto" or "manual".
+    """
+    path = _song_path(ctx, song)
+    song_obj = _load_draft(path)
+    body = _song_body(song_obj)
+    body["scenes"][scene] = cks.scene(
+        {int(t): p for t, p in tracks.items()},
+        length=length, mutes=mutes or (), fts_root=fts_root, fts_scale=fts_scale, advance=advance,
+    )
+    _save_draft(path, song_obj)
+    problems = [p for p in cks.validate(song_obj) if scene in p]
+    note = ("\nProblems:\n  " + "\n  ".join(problems)) if problems else ""
+    return f"Scene {scene!r}: {len(tracks)} track(s), {length} bars{note}"
+
+
+@mcp.tool()
+async def song_read(ctx: Context, song: str) -> str:
+    """Show a song as a readable score: tracks, scenes, and every pattern bar by bar.
+
+    Works on songs saved by the Cirklon too (pass the path on the card).
+    """
+    return cks.score(_load_draft(_song_path(ctx, song)))
+
+
+@mcp.tool()
+async def song_validate(ctx: Context, song: str) -> str:
+    """Check a song against the structure of files the Cirklon saves. Run before copying to the card."""
+    path = _song_path(ctx, song)
+    problems = cks.validate(_load_draft(path))
+    if problems:
+        return f"{path}: {len(problems)} problem(s)\n  " + "\n  ".join(problems)
+    return f"{path}: valid"
+
+
+@mcp.tool()
+async def song_verify(
+    ctx: Context,
+    song: str,
+    track: int,
+    capture_port: str,
+    channel: int,
+    scene: str = "workscene",
+    seconds: float = 10.0,
+) -> str:
+    """Listen to what the Cirklon plays and compare it note for note with the song file.
+
+    Load the song on the Cirklon, call this, then press PLAY within a second or two.
+    The capture may start anywhere in the loop. Also reports the octave offset
+    between the file's note names and the MIDI notes sent (MIDI = file + offset).
+
+    Args:
+        song: Song name or path.
+        track: Track to check.
+        capture_port: Port the track's instrument sends on, e.g. "Cirklon2 Port 1".
+        channel: MIDI channel of that instrument.
+        scene: Scene to check.
+        seconds: How long to listen.
+    """
+    song_obj = _load_draft(_song_path(ctx, song))
+    expected = cks.expected_notes(song_obj, scene, track)
+
+    def capture() -> list[tuple[int, int]]:
+        midi_in = rtmidi.MidiIn()
+        names = midi_in.get_ports()
+        idx = next((i for i, n in enumerate(names) if capture_port.lower() in n.lower()), None)
+        if idx is None:
+            raise ValueError(f"No input port matching {capture_port!r}. Available: {names}")
+        got = []
+        midi_in.open_port(idx)
+        try:
+            end = time.time() + seconds
+            while time.time() < end:
+                msg = midi_in.get_message()
+                if msg is None:
+                    time.sleep(0.001)
+                    continue
+                data = msg[0]
+                if len(data) == 3 and data[0] == 0x90 + channel - 1 and data[2] > 0:
+                    got.append((data[1], data[2]))
+        finally:
+            midi_in.close_port()
+        return got
+
+    loop = asyncio.get_event_loop()
+    captured = await loop.run_in_executor(None, capture)
+    r = cks.compare(expected, captured)
+    lines = [
+        f"{'PASS' if r['ok'] else 'FAIL'}: track {track}, scene {scene!r}: "
+        f"{r['matched']}/{r['checked']} captured notes match ({len(expected)} notes per loop)",
+    ]
+    if r.get("offset") is not None:
+        lines.append(f"Octave offset: MIDI = file note + {r['offset']}")
+    lines += [f"  {m}" for m in r["mismatches"]]
+    return "\n".join(lines)
 
 
 # ===================================================================
