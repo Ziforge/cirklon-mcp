@@ -79,3 +79,10 @@ def test_instrument_names_over_nine_characters_are_refused():
     s = small_song()
     s["song_data"]["RTTEST"]["instrument_assignments"]["track_1"]["output"] = "RG Spectra A"
     assert any("'RG Spectr'" in p for p in cks.validate(s))
+
+
+def test_scene_numbers_skip_the_workscene():
+    s = small_song()
+    body = s["song_data"]["RTTEST"]
+    body["scenes"]["intro"] = dict(body["scenes"]["workscene"])
+    assert cks.scene_number(s, "scene 1") == 0 and cks.scene_number(s, "intro") == 1

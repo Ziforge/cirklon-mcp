@@ -431,3 +431,15 @@ def copy_pattern(src_obj, pattern_name, dst_obj, new_name=None):
         raise ValueError(f"pattern {name!r} already exists in the destination")
     dst["patterns"][name] = json.loads(json.dumps(src["patterns"][pattern_name]))
     return dst_obj
+
+
+def scene_number(song_obj, scene_name):
+    """Program Change number that selects a scene: saved scenes count from 0, the workscene is not counted.
+
+    Measured 06-12-2026: PC 2 on the remote channel selected the third saved scene.
+    """
+    song = next(iter(song_obj["song_data"].values()))
+    saved = [n for n in song["scenes"] if n != "workscene"]
+    if scene_name not in saved:
+        raise ValueError(f"no scene {scene_name!r}; scenes: {saved}")
+    return saved.index(scene_name)

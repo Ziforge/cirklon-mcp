@@ -18,7 +18,7 @@ The Cirklon is a class-compliant USB MIDI device with 6 ports — no drivers nee
 - **Pattern generators** — Euclidean rhythms, scale-degree lines, and same-notes-new-order permutations for phasing
 - **SD card** — Copy songs and instrument files to the card with verification, back the card up, eject
 
-43 tools across 12 categories.
+45 tools across 12 categories.
 
 ## Requirements
 
@@ -76,7 +76,8 @@ Once registered, use natural language in Claude Code:
 | | `transport_stop` | MIDI Stop (0xFC) |
 | | `transport_continue` | MIDI Continue (0xFB) |
 | | `send_clock` | Send MIDI clock at BPM |
-| Scene | `select_scene` | Program Change on remote channel |
+| Scene | `select_scene` | Program Change on remote channel (saved scenes count from 0) |
+| | `select_scene_by_name` | Select a scene by its name in the song file |
 | | `set_transpose` | Note On on remote channel |
 | | `send_program_change` | PC + optional bank select |
 | Note/CC | `send_note` | Note On, wait, Note Off |

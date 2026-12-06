@@ -262,6 +262,22 @@ async def select_scene(ctx: Context, scene: int) -> str:
 
 
 @mcp.tool()
+async def select_scene_by_name(ctx: Context, song: str, scene: str) -> str:
+    """Select a scene by name, using the scene order in the song file (the song must be the one playing).
+
+    Args:
+        song: Song name or path, e.g. "BARBEX".
+        scene: Scene name, e.g. "mask".
+    """
+    number = cks.scene_number(_load_draft(_song_path(ctx, song)), scene)
+    engine = _require_connection(ctx)
+    ch = _config(ctx).remote_channel
+    loop = asyncio.get_event_loop()
+    await loop.run_in_executor(None, lambda: engine.send_program_change(ch, number))
+    return f"Selected {scene!r} (scene {number}, PC {number} on ch {ch})"
+
+
+@mcp.tool()
 async def set_transpose(ctx: Context, semitones: int = 0) -> str:
     """Set scene transpose via Note On on the remote channel.
 
