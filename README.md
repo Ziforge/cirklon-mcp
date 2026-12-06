@@ -15,8 +15,10 @@ The Cirklon is a class-compliant USB MIDI device with 6 ports — no drivers nee
 - **Monitor** — Log and filter incoming MIDI from the Cirklon
 - **Safety** — All Notes Off, full MIDI panic (reset all channels + stop)
 - **Song files** — Build, read and validate Cirklon `.CKS` songs (patterns, scenes, mutes, Force-To-Scale), then check what the Cirklon actually plays against the file
+- **Pattern generators** — Euclidean rhythms, scale-degree lines, and same-notes-new-order permutations for phasing
+- **SD card** — Copy songs and instrument files to the card with verification, back the card up, eject
 
-37 tools across 11 categories.
+43 tools across 12 categories.
 
 ## Requirements
 
@@ -104,6 +106,12 @@ Once registered, use natural language in Claude Code:
 | | `song_read` | Readable score of any `.CKS`, including ones the Cirklon saved |
 | | `song_validate` | Check a song against the structure the Cirklon writes |
 | | `song_verify` | Listen to the Cirklon and compare note for note with the file |
+| | `song_add_generated_pattern` | Euclid / permute / scale pattern |
+| | `song_edit_steps` | Change steps, aux values and bar settings in an existing pattern |
+| | `song_copy_pattern` | Copy a pattern between songs |
+| SD card | `card_write` | Copy .CKS/.CKI/.CKC to the card (songs validated first, copies verified) |
+| | `card_backup` | Whole card to a dated folder with md5 checksums |
+| | `card_eject` | Eject the card |
 
 ## Cirklon Configuration
 
@@ -127,6 +135,10 @@ until a song using it has loaded and passed `song_verify`.
 3. Copy `NAME.CKS` to the card, load it on the Cirklon (Card/Sysex > LOAD).
 4. Verify: `song_verify` with the track's port and channel, then press PLAY.
    It also reports the octave offset between file note names and MIDI notes.
+
+Aux rows take `cc #N` or an aux event name as the Cirklon shows it. Event names not yet
+seen in a Cirklon-saved file are reported by `song_validate` as unproven, not refused.
+CK (recorded) patterns are read and validated; the builder writes P3 patterns.
 
 `song_verify` models forward bars, reps, last step, gate and skip. Ties, delays,
 aux events, accumulators, Force-To-Scale and transpose are not modelled, so tracks

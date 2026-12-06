@@ -14,7 +14,9 @@ from typing import AsyncIterator
 import rtmidi
 from mcp.server.mcpserver import Context, MCPServer
 
+import card as card_mod
 import cks
+import patterns
 
 from config import CirklonConfig
 from midi_engine import MidiEngine
@@ -919,7 +921,7 @@ async def send_raw(ctx: Context, data: list[int]) -> str:
 
 
 # ===================================================================
-# 10. SONG FILE TOOLS (6)
+# 10. SONG FILE TOOLS (9)
 # ===================================================================
 # The Cirklon cannot edit patterns over MIDI, but it saves and loads songs
 # as JSON (.CKS) on the SD card. These tools build, read and check those
@@ -981,6 +983,7 @@ async def song_add_pattern(
     bars: list[dict],
     creator_track: int = 1,
     replace: bool = False,
+    aux_types: list[str] | None = None,
 ) -> str:
     """Add a P3 pattern to a song.
 
@@ -990,9 +993,12 @@ async def song_add_pattern(
         bars: One dict per bar. "notes": up to 16 entries, a note name ("C 5",
             "F#3") or MIDI number, or null for a rest. Optional: "velo" (int or
             16 ints), "length" (int or 16 ints, 24 = one step), "last_step",
-            "direction" ("forward"), "tbase" (16, 8, ...).
+            "direction" ("forward"), "tbase" (16, 8, ...), "reps",
+            "tie" / "skip" (lists of 1-based steps), "aux" ({"A": {"1": 12, "7": 3}}).
         creator_track: Track the pattern belongs to.
         replace: Overwrite a pattern of the same name.
+        aux_types: What aux rows A-D do, e.g. ["cc #74", "cc #1", "Rnd mask gate", "cc #1"].
+            "cc #N" sends a CC; other names are aux events as the Cirklon shows them.
     """
     path = _song_path(ctx, song)
     song_obj = _load_draft(path)
@@ -1007,12 +1013,20 @@ async def song_add_pattern(
             last_step=b.get("last_step"),
             direction=b.get("direction", "forward"),
             tbase=b.get("tbase", 16),
+            aux={lane: {int(k): v for k, v in steps.items()} for lane, steps in b.get("aux", {}).items()},
+            tie=b.get("tie"),
+            skip=b.get("skip"),
+            reps=b.get("reps", 1),
         )
         for b in bars
     ]
-    body["patterns"][pattern] = cks.pattern(built, creator_track=creator_track)
+    aux = list(aux_types or []) + ["cc #1"] * (4 - len(aux_types or []))
+    body["patterns"][pattern] = cks.pattern(built, creator_track=creator_track, aux=aux[:4])
     _save_draft(path, song_obj)
-    return f"Pattern {pattern!r}: {len(built)} bar(s) on track {creator_track}"
+    warn = cks.aux_warnings(song_obj)
+    warn = [w for w in warn if repr(pattern) in w]
+    note = ("\nCheck:\n  " + "\n  ".join(warn)) if warn else ""
+    return f"Pattern {pattern!r}: {len(built)} bar(s) on track {creator_track}{note}"
 
 
 @mcp.tool()
@@ -1065,9 +1079,13 @@ async def song_read(ctx: Context, song: str) -> str:
 async def song_validate(ctx: Context, song: str) -> str:
     """Check a song against the structure of files the Cirklon saves. Run before copying to the card."""
     path = _song_path(ctx, song)
-    problems = cks.validate(_load_draft(path))
+    song_obj = _load_draft(path)
+    problems = cks.validate(song_obj)
+    warn = cks.aux_warnings(song_obj) if not problems else []
     if problems:
         return f"{path}: {len(problems)} problem(s)\n  " + "\n  ".join(problems)
+    if warn:
+        return f"{path}: valid, but check:\n  " + "\n  ".join(warn)
     return f"{path}: valid"
 
 
@@ -1131,6 +1149,134 @@ async def song_verify(
         lines.append(f"Octave offset: MIDI = file note + {r['offset']}")
     lines += [f"  {m}" for m in r["mismatches"]]
     return "\n".join(lines)
+
+
+@mcp.tool()
+async def song_add_generated_pattern(
+    ctx: Context,
+    song: str,
+    pattern: str,
+    kind: str,
+    params: dict,
+    creator_track: int = 1,
+    velo: int = 100,
+    replace: bool = False,
+) -> str:
+    """Add a generated pattern.
+
+    Args:
+        song: Song name or path.
+        pattern: Pattern name.
+        kind: "euclid": params notes (list), hits, steps (<=16), rotate.
+            "permute": params notes, steps, mode (rotate/reverse/pingpong/shuffle), amount, seed.
+              Same notes in a new order; give two tracks different steps to phase them.
+            "scale": params root ("E 4"), scale (dorian, minor pentatonic, ...), degrees
+              (0 = root, null = rest), steps, octaves.
+        creator_track: Track the pattern belongs to.
+        velo: Velocity for every step.
+        replace: Overwrite a pattern of the same name.
+    """
+    path = _song_path(ctx, song)
+    song_obj = _load_draft(path)
+    body = _song_body(song_obj)
+    if pattern in body["patterns"] and not replace:
+        raise ValueError(f"Pattern {pattern!r} exists; pass replace=true to overwrite")
+    notes, steps = patterns.generate(kind, **dict(params))
+    body["patterns"][pattern] = cks.pattern([cks.bar(notes, velo=velo, last_step=steps)], creator_track=creator_track)
+    _save_draft(path, song_obj)
+    shown = " ".join(n if n else "-" for n in notes)
+    return f"Pattern {pattern!r} ({kind}, {steps} steps): {shown}"
+
+
+@mcp.tool()
+async def song_edit_steps(
+    ctx: Context,
+    song: str,
+    pattern: str,
+    changes: dict[str, dict],
+    bar: int = 1,
+    bar_values: dict | None = None,
+) -> str:
+    """Edit steps of an existing P3 pattern, including songs saved by the Cirklon.
+
+    Args:
+        song: Song name or path.
+        pattern: Pattern name.
+        changes: Step (1-16) -> fields, e.g. {"3": {"note": "G 4", "velo": 90}, "4": {"gate": 0},
+            "1": {"aux_A": 12}}. Fields: note, velo, length, delay, gate, tie, skip, aux_A-D
+            (null clears an aux step).
+        bar: Bar number (1-based).
+        bar_values: Bar settings to change: last_step, direction, tbase, reps, xpos.
+    """
+    path = _song_path(ctx, song)
+    song_obj = _load_draft(path)
+    cks.edit_steps(song_obj, pattern, bar, {int(k): v for k, v in changes.items()})
+    if bar_values:
+        cks.set_bar(song_obj, pattern, bar, **bar_values)
+    _save_draft(path, song_obj)
+    return f"Edited {len(changes)} step(s) in {pattern!r} bar {bar}"
+
+
+@mcp.tool()
+async def song_copy_pattern(ctx: Context, from_song: str, pattern: str, to_song: str, new_name: str = "") -> str:
+    """Copy a pattern from one song to another, e.g. from a song the Cirklon saved into a new one."""
+    src_path, dst_path = _song_path(ctx, from_song), _song_path(ctx, to_song)
+    dst = cks.copy_pattern(_load_draft(src_path), pattern, _load_draft(dst_path), new_name or None)
+    _save_draft(dst_path, dst)
+    return f"Copied {pattern!r} into {dst_path.name} as {new_name or pattern!r}"
+
+
+# ===================================================================
+# 11. SD CARD TOOLS (3)
+# ===================================================================
+
+
+@mcp.tool()
+async def card_write(ctx: Context, files: list[str], card: str = "", folder: str = "", eject_after: bool = False) -> str:
+    """Copy songs (.CKS), instruments (.CKI) or configs (.CKC) to the Cirklon's SD card.
+
+    Songs are checked first and refused if they do not validate. Each copy is verified.
+
+    Args:
+        files: Song names or file paths.
+        card: Volume name (default: the volume named CIRKLON, or one holding Cirklon files).
+        folder: Folder on the card (default: root).
+        eject_after: Eject the card when done.
+    """
+    vol = card_mod.find_card(card or None)
+    paths = []
+    for f in files:
+        p = Path(f).expanduser()
+        if not p.exists():
+            p = _song_path(ctx, f)
+        if p.suffix.upper() == ".CKS":
+            problems = cks.validate(cks.load(p))
+            if problems:
+                raise ValueError(f"{p.name} does not validate:\n  " + "\n  ".join(problems))
+        paths.append(p)
+    loop = asyncio.get_event_loop()
+    done = await loop.run_in_executor(None, lambda: card_mod.write_files(paths, vol, folder))
+    out = f"Copied to {vol}: " + ", ".join(d.name for d in done)
+    if eject_after:
+        out += "\n" + await loop.run_in_executor(None, lambda: card_mod.eject(vol))
+    return out
+
+
+@mcp.tool()
+async def card_backup(ctx: Context, dest: str, card: str = "") -> str:
+    """Back up the whole SD card into dest/<card>_<date>/ with an md5 checksum for every file."""
+    vol = card_mod.find_card(card or None)
+    loop = asyncio.get_event_loop()
+    out, count = await loop.run_in_executor(None, lambda: card_mod.backup(vol, Path(dest).expanduser()))
+    return f"Backed up {count} files from {vol} to {out} (all checksums match)"
+
+
+@mcp.tool()
+async def card_eject(ctx: Context, card: str = "") -> str:
+    """Eject the Cirklon's SD card so it can go back in the Cirklon."""
+    vol = card_mod.find_card(card or None)
+    loop = asyncio.get_event_loop()
+    return await loop.run_in_executor(None, lambda: card_mod.eject(vol))
 
 
 # ===================================================================

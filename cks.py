@@ -33,8 +33,14 @@ def _accumulator_config():
     return {"note": dict(acc), "velo": dict(acc), "auxD": dict(acc), "RoPS": True, "XdAcD": False}
 
 
-def bar(notes, velo=100, length=24, gate=None, last_step=None, direction="forward", tbase=16):
-    """One 16-step bar. `notes` is a list of up to 16 notes; None is a rest."""
+def bar(notes, velo=100, length=24, gate=None, last_step=None, direction="forward", tbase=16,
+        aux=None, tie=None, skip=None, reps=1):
+    """One 16-step bar. `notes` is a list of up to 16 notes; None is a rest.
+
+    aux: {"A": {step: value}, ...} with 1-based steps; each listed step gets
+    its flag set, the way editing an aux value on the unit does.
+    tie, skip: lists of 1-based steps.
+    """
     if len(notes) > STEPS:
         raise ValueError(f"a bar holds {STEPS} steps, got {len(notes)}")
     steps = list(notes) + [None] * (STEPS - len(notes))
@@ -49,7 +55,7 @@ def bar(notes, velo=100, length=24, gate=None, last_step=None, direction="forwar
         "tbase": f"{tbase:>3}",
         "last_step": last_step or max(len(notes), 1),
         "xpos": 0,
-        "reps": 1,
+        "reps": reps,
         "gbar": False,
         "note": [note_name(n) if n is not None else "C 5" for n in steps],
         "velo": velos,
@@ -63,7 +69,25 @@ def bar(notes, velo=100, length=24, gate=None, last_step=None, direction="forwar
     for lane in "ABCD":
         b[f"aux_{lane}_value"] = list(zeros)
         b[f"aux_{lane}_flag"] = list(zeros)
+    for lane, steps_values in (aux or {}).items():
+        lane = lane.upper()
+        if lane not in "ABCD" or len(lane) != 1:
+            raise ValueError(f"aux lane must be A-D, got {lane!r}")
+        for step, value in steps_values.items():
+            i = _step_index(step)
+            b[f"aux_{lane}_value"][i] = int(value)
+            b[f"aux_{lane}_flag"][i] = 1
+    for key, steps_on in (("tie", tie), ("skip", skip)):
+        for step in steps_on or ():
+            b[key][_step_index(step)] = 1
     return b
+
+
+def _step_index(step):
+    step = int(step)
+    if not 1 <= step <= STEPS:
+        raise ValueError(f"step must be 1-{STEPS}, got {step}")
+    return step - 1
 
 
 def pattern(bars, creator_track=1, aux=("cc #1",) * 4):
@@ -140,6 +164,37 @@ BAR_KEYS = {"direction", "tbase", "last_step", "xpos", "reps", "gbar", "note", "
 STEP_ARRAYS = BAR_KEYS - {"direction", "tbase", "last_step", "xpos", "reps", "gbar"}
 SCENE_KEYS = {"gbar", "length", "advance", "FTS_root", "FTS_scale", "xpos", "xpos_fts", "pattern_assignments"}
 NOTE_RE = re.compile(r"[A-G][ #]-?\d")
+CC_AUX_RE = re.compile(r"cc #(\d{1,3})")
+CK_KEYS = {"type", "creator_track", "saved", "last_step", "bar_length", "sig_tbase", "view_tbase", "event_list"}
+
+# Aux event names seen in .CKS files (the Cirklon writes them as shown on its
+# screen). Anything else is reported as unproven until a file from the unit
+# shows that spelling.
+SEEN_AUX_EVENTS = {"Rnd mask gate", "aux note rel", "offset note rel"}
+
+
+def aux_warnings(song_obj):
+    """Aux lane names that are not CCs and not yet seen in a Cirklon-saved file."""
+    song = next(iter(song_obj["song_data"].values()))
+    out = []
+    for pname, p in song["patterns"].items():
+        if p.get("type") != "P3":
+            continue
+        for lane in "ABCD":
+            name = p.get(f"aux_{lane}", "")
+            m = CC_AUX_RE.fullmatch(name)
+            if m:
+                if int(m.group(1)) > 127:
+                    out.append(f"pattern {pname!r} aux {lane}: CC {m.group(1)} is above 127")
+            elif name not in SEEN_AUX_EVENTS:
+                out.append(f"pattern {pname!r} aux {lane}: {name!r} is unproven (not seen in a Cirklon-saved file)")
+    return out
+
+
+# CK patterns store raw MIDI note numbers. note_number() counts C 0 = 0, and
+# Cirklon's naming against MIDI is what song_verify measures, so CK notes are
+# compared on the same scale with this shift (MIDI 60 <-> "C 5" assumed).
+CK_TO_CIRKLON = 0
 
 
 def note_number(name):
@@ -173,6 +228,14 @@ def validate(song_obj):
 
     for pname, p in song["patterns"].items():
         where = f"pattern {pname!r}"
+        if p.get("type") == "CK":
+            missing = CK_KEYS - set(p)
+            if missing:
+                problems.append(f"{where}: missing {sorted(missing)}")
+            continue
+        if p.get("type") != "P3":
+            problems.append(f"{where}: unknown pattern type {p.get('type')!r}")
+            continue
         missing = PATTERN_KEYS - set(p)
         if missing:
             problems.append(f"{where}: missing {sorted(missing)}")
@@ -230,6 +293,9 @@ def expected_notes(song_obj, scene_name, track):
     if pat_name is None:
         return []
     p = song["patterns"][pat_name]
+    if p["type"] == "CK":
+        ons = [e for e in p["event_list"] if e["evt"] == "90" and e["d2"] > 0]
+        return [(e["d1"] - CK_TO_CIRKLON, e["d2"]) for e in sorted(ons, key=lambda e: e["time"])]
     out = []
     for b in p["bars"][p["loop_start"] - 1:p["loop_end"]]:
         if b["direction"] != "forward":
@@ -284,6 +350,11 @@ def score(song_obj):
             if p is None:
                 lines.append("    (missing pattern)")
                 continue
+            if p["type"] == "CK":
+                ons = sorted((e["time"], e["d1"], e["d2"]) for e in p["event_list"] if e["evt"] == "90")
+                lines.append(f"    CK pattern, {len(ons)} notes: " + " ".join(f"{t}:{n}/{v}" for t, n, v in ons[:24])
+                             + (" ..." if len(ons) > 24 else ""))
+                continue
             for i, b in enumerate(p["bars"], 1):
                 steps = []
                 for k in range(b["last_step"]):
@@ -294,4 +365,64 @@ def score(song_obj):
                     else:
                         steps.append(" -  ")
                 lines.append(f"    bar {i} ({b['direction']}, 1/{b['tbase'].strip()}, x{b['reps']}): " + "".join(steps))
+                for lane in "ABCD":
+                    flagged = [f"{k + 1}:{b[f'aux_{lane}_value'][k]}" for k in range(STEPS) if b[f"aux_{lane}_flag"][k]]
+                    if flagged:
+                        lines.append(f"      aux {lane} [{p[f'aux_{lane}']}] " + " ".join(flagged))
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# Editing
+# ---------------------------------------------------------------------------
+
+EDITABLE = {"note", "velo", "length", "delay", "gate", "tie", "skip"}
+
+
+def edit_steps(song_obj, pattern_name, bar_number, changes):
+    """Change individual steps: changes = {step: {"note": "D 5", "velo": 90, "gate": 1, ...}}.
+
+    Aux values: {"aux_A": 12} sets the value and its flag; {"aux_A": None} clears it.
+    """
+    song = next(iter(song_obj["song_data"].values()))
+    p = song["patterns"][pattern_name]
+    if p["type"] != "P3":
+        raise ValueError(f"pattern {pattern_name!r} is a {p['type']} pattern; only P3 steps can be edited")
+    b = p["bars"][bar_number - 1]
+    for step, fields in changes.items():
+        i = _step_index(step)
+        for key, value in fields.items():
+            if key in EDITABLE:
+                b[key][i] = note_name(value) if key == "note" else int(value)
+            elif re.fullmatch(r"aux_[A-D]", key):
+                b[f"{key}_value"][i] = 0 if value is None else int(value)
+                b[f"{key}_flag"][i] = 0 if value is None else 1
+            else:
+                raise ValueError(f"cannot edit {key!r}; editable: {sorted(EDITABLE)} and aux_A-D")
+    return song_obj
+
+
+def set_bar(song_obj, pattern_name, bar_number, **fields):
+    """Bar-level values: last_step, direction, tbase, reps, xpos."""
+    song = next(iter(song_obj["song_data"].values()))
+    b = song["patterns"][pattern_name]["bars"][bar_number - 1]
+    for key, value in fields.items():
+        if key == "tbase":
+            b[key] = f"{int(value):>3}"
+        elif key in ("last_step", "reps", "xpos"):
+            b[key] = int(value)
+        elif key == "direction":
+            b[key] = value
+        else:
+            raise ValueError(f"cannot set {key!r} on a bar")
+    return song_obj
+
+
+def copy_pattern(src_obj, pattern_name, dst_obj, new_name=None):
+    src = next(iter(src_obj["song_data"].values()))
+    dst = next(iter(dst_obj["song_data"].values()))
+    name = new_name or pattern_name
+    if name in dst["patterns"]:
+        raise ValueError(f"pattern {name!r} already exists in the destination")
+    dst["patterns"][name] = json.loads(json.dumps(src["patterns"][pattern_name]))
+    return dst_obj
