@@ -16,6 +16,7 @@ from mcp.server.mcpserver import Context, MCPServer
 
 import card as card_mod
 import cks
+import cvio
 import patterns
 
 from config import CirklonConfig
@@ -1277,6 +1278,45 @@ async def card_eject(ctx: Context, card: str = "") -> str:
     vol = card_mod.find_card(card or None)
     loop = asyncio.get_event_loop()
     return await loop.run_in_executor(None, lambda: card_mod.eject(vol))
+
+
+# ===================================================================
+# 12. CVIO CONFIG TOOL (1)
+# ===================================================================
+
+
+@mcp.tool()
+async def cvio_build(
+    ctx: Context,
+    base: str,
+    out: str,
+    cvs: dict[str, dict] | None = None,
+    gates: dict[str, int] | None = None,
+    riga: bool = False,
+) -> str:
+    """Write a CVIO config (.CKC) starting from one the Cirklon saved (Card/Sysex > SAVE Config > CVIO).
+
+    Load the result on the Cirklon with Card/Sysex > LOAD Combi/config.
+
+    Args:
+        base: Path to a CVIO .CKC the Cirklon saved.
+        out: Output path (a bare name goes in the song folder, e.g. "RIGACVIO.CKC").
+        cvs: CV output -> settings: channel, note, velo, ctrl (amounts in %), ctrl_num,
+            law (V/oct, Hz/V, gate, env), base_note, top_note, slide, slide_rate.
+            Example: {"5": {"channel": 1, "note": 0, "ctrl": 100, "ctrl_num": 16}}.
+        gates: Gate -> CV output it follows, e.g. {"1": 1, "4": 9}. Clock, run, reset and
+            channel gates are not written yet (their spelling is not in a saved file); set
+            them on the unit.
+        riga: Use the Riga layout (DPO, Spectraphon, Morphagene, Wiard) instead of cvs/gates.
+    """
+    cfg = cvio.build(cvio.load(Path(base).expanduser()),
+                     cvio.RIGA_CVS if riga else (cvs or {}),
+                     cvio.RIGA_GATES if riga else (gates or {}))
+    path = Path(out).expanduser()
+    if not path.is_absolute():
+        path = Path(_config(ctx).song_dir).expanduser() / path
+    cvio.write(cfg, path)
+    return f"Wrote {path}\n" + cvio.describe(cfg)
 
 
 # ===================================================================
