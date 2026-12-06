@@ -126,7 +126,8 @@ Don't name a backup `CK2OS.SYX`; that name is reserved for firmware updates.
 
 The Cirklon has no MIDI commands for editing patterns, but it saves and loads songs
 as JSON (`.CKS`) on the SD card. The song tools write that format; the key sets
-are checked against a file saved by a Cirklon 2 (`tests/fixtures/RIG.CKS`).
+are checked against a file saved by a Cirklon 2 (`tests/fixtures/RIG.CKS`,
+anonymised: names and notes replaced, structure untouched).
 Sequentix has not published a schema, so treat a new kind of field as unproven
 until a song using it has loaded and passed `song_verify`.
 
